@@ -4,6 +4,10 @@ output/
 nul
 .claude/
 
+Atualizações/
+*.pdf
+*.zip
+
 *.log
 *.tmp
 *.bak
