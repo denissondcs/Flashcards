@@ -1,0 +1,25 @@
+{
+  "name": "flashcard-extractor",
+  "version": "1.0.0",
+  "description": "Sistema completo de gerenciamento de flashcards médicos com servidor Node.js",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "nodemon server/server.js",
+    "extract": "node flashcard_extractor.js"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "axios": "^1.6.0",
+    "axios-cookiejar-support": "^5.0.0",
+    "cheerio": "^1.0.0-rc.12",
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "multer": "^2.0.2",
+    "puppeteer": "^24.36.1",
+    "tough-cookie": "^4.1.3"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  }
+}

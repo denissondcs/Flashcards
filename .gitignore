@@ -1,0 +1,12 @@
+node_modules/
+flashcards_output/
+output/
+nul
+.claude/
+
+*.log
+*.tmp
+*.bak
+
+.DS_Store
+Thumbs.db

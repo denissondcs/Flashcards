@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flashcards Medicina - Editor</title>
+    <link rel="stylesheet" href="/css/style.css?v=14">
+</head>
+<body>
+    <!-- Header Global -->
+    <header class="app-header">
+        <div class="header-content">
+            <h1>📚 Flashcards Medicina - Editor</h1>
+            <div class="header-actions">
+                <button class="btn btn-secondary" onclick="showVersions()">
+                    🔖 Versões
+                </button>
+                <button class="btn btn-secondary" onclick="showUpdates()">
+                    🔄 Atualizações
+                </button>
+                <button class="btn btn-secondary" onclick="showStatistics()">
+                    📊 Estatísticas
+                </button>
+                <button class="btn btn-secondary" onclick="exportAllSpecialties()" title="Exporta todas as especialidades em um único arquivo ZIP">
+                    📦 Exportar Tudo
+                </button>
+                <button class="btn btn-secondary" onclick="showLogs()">
+                    📋 Log
+                </button>
+                <button class="btn btn-secondary" onclick="createBackup()">
+                    💾 Backup
+                </button>
+                <div class="stats-badge" id="stats-badge">
+                    <span id="edited-count">0 editados</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="search-box">
+                <input
+                    type="text"
+                    id="search-input"
+                    placeholder="Buscar especialidade ou deck..."
+                    autocomplete="off"
+                >
+            </div>
+
+            <nav class="navigation" id="navigation">
+                <div class="loading">Carregando especialidades...</div>
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content" id="main-content">
+            <div class="empty-state">
+                <div class="empty-state-icon">📖</div>
+                <h2>Selecione um deck</h2>
+                <p>Escolha uma especialidade na barra lateral e depois selecione um deck para visualizar e editar os flashcards</p>
+            </div>
+        </main>
+    </div>
+
+    <!-- Toast de Notificações -->
+    <div id="toast-container"></div>
+
+    <!-- Modal de Versões -->
+    <div id="versions-modal" class="modal" style="display: none;">
+        <div class="modal-overlay" onclick="closeVersionsModal()"></div>
+        <div class="modal-content versions-modal-content">
+            <div class="modal-header">
+                <h2>📋 Histórico de Versões</h2>
+                <button class="btn-close" onclick="closeVersionsModal()">✕</button>
+            </div>
+            <div class="modal-body" id="versions-content">
+                <div class="loading">Carregando versões...</div>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- Scripts -->
+    <script src="/js/app.js?v=17"></script>
+</body>
+</html>
