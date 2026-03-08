@@ -464,9 +464,36 @@ body {
 .question-label, .answer-label {
     font-weight: bold;
     display: block;
-    margin-bottom: 8px;
+    margin-bottom: 0;
     font-size: 0.9em;
     text-transform: uppercase;
+}
+
+.qa-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.copy-text-btn {
+    padding: 4px 10px;
+    font-size: 0.8em;
+    line-height: 1.2;
+    background: #1f2937;
+    color: #ffffff;
+    border: 1px solid #111827;
+}
+
+.copy-text-btn:hover {
+    background: #111827;
+    color: #ffffff;
+}
+
+.copy-text-btn:focus-visible {
+    outline: 2px solid #0ea5e9;
+    outline-offset: 2px;
 }
 
 .question-label {

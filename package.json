@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server/server.js",
     "dev": "nodemon server/server.js",
-    "extract": "node flashcard_extractor.js"
+    "extract": "node flashcard_extractor.js",
+    "rebuild:safe": "node safe_rebuild_summary.js",
+    "validate:json": "node validate_jsons.js"
   },
   "dependencies": {
     "archiver": "^7.0.1",

@@ -272,10 +272,13 @@ async function loadDeck(deckId, specialty) {
         const result = await apiCall(`/decks/${deckId}/flashcards`);
         const { flashcards, deckName, specialtyName, disciplinaName, lastModifiedCards, lastModifiedTimestamp, newCards, deletedCards, lastChangeTimestamp } = result.data;
 
+        // Normaliza arrays de imagens (alguns decks podem vir como string)
+        const normalizedFlashcards = (flashcards || []).map(card => normalizeCardImages(card));
+
         appState.currentDeck = {
             id: deckId,
             specialty,
-            flashcards,
+            flashcards: normalizedFlashcards,
             deckName,
             lastModifiedCards: lastModifiedCards || [],
             lastModifiedTimestamp: lastModifiedTimestamp || null,
@@ -288,7 +291,7 @@ async function loadDeck(deckId, specialty) {
         appState.deletedCards = new Set(deletedCards || []);
         appState.editedCards = new Set(lastModifiedCards || []);
 
-        renderDeck(specialtyName, deckName, disciplinaName, flashcards);
+        renderDeck(specialtyName, deckName, disciplinaName, normalizedFlashcards);
     } catch (error) {
         mainContent.innerHTML = `
             <div class="empty-state">
@@ -573,7 +576,12 @@ function createFlashcardElement(card, totalCards) {
         </div>
 
         <div class="question">
-            <span class="question-label">❓ Pergunta</span>
+            <div class="qa-label-row">
+                <span class="question-label">❓ Pergunta</span>
+                <button class="btn btn-small btn-secondary copy-text-btn" onclick="copyCardText('${card.id}', 'pergunta')" type="button">
+                    Copiar
+                </button>
+            </div>
             <div class="view-area" id="view-question-${card.id}">
                 <div class="question-content">${formatText(card.pergunta)}</div>
                 ${imagensPerguntaHTML}
@@ -584,7 +592,12 @@ function createFlashcardElement(card, totalCards) {
         </div>
 
         <div class="answer">
-            <span class="answer-label">✅ Resposta</span>
+            <div class="qa-label-row">
+                <span class="answer-label">✅ Resposta</span>
+                <button class="btn btn-small btn-secondary copy-text-btn" onclick="copyCardText('${card.id}', 'resposta')" type="button">
+                    Copiar
+                </button>
+            </div>
             <div class="view-area" id="view-answer-${card.id}">
                 <div class="answer-content">${formatText(card.resposta)}</div>
                 ${imagensRespostaHTML}
@@ -644,6 +657,58 @@ function formatText(text) {
     if (!text) return '';
     return text.replace(/\n/g, '<br>');
 
+}
+
+function getCardCopyText(cardId, type) {
+    const field = type === 'pergunta' ? 'pergunta' : 'resposta';
+    const textareaId = field === 'pergunta'
+        ? `textarea-question-${cardId}`
+        : `textarea-answer-${cardId}`;
+
+    const textarea = document.getElementById(textareaId);
+    if (textarea) {
+        return textarea.value || '';
+    }
+
+    const card = appState.currentDeck?.flashcards.find(c => c.id === cardId);
+    if (!card) return '';
+
+    return card[field] || '';
+}
+
+async function copyCardText(cardId, type) {
+    const text = getCardCopyText(cardId, type).trim();
+    const label = type === 'pergunta' ? 'pergunta' : 'resposta';
+
+    if (!text) {
+        showToast(`Nada para copiar na ${label}`, 'info');
+        return;
+    }
+
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const temp = document.createElement('textarea');
+            temp.value = text;
+            temp.setAttribute('readonly', '');
+            temp.style.position = 'fixed';
+            temp.style.left = '-9999px';
+            document.body.appendChild(temp);
+            temp.select();
+
+            const copied = document.execCommand('copy');
+            document.body.removeChild(temp);
+
+            if (!copied) {
+                throw new Error('Falha ao copiar texto');
+            }
+        }
+
+        showToast(`${label.charAt(0).toUpperCase() + label.slice(1)} copiada com sucesso!`, 'success');
+    } catch (error) {
+        showToast(`Erro ao copiar ${label}: ${error.message}`, 'error');
+    }
 }
 
 /**
@@ -815,7 +880,13 @@ async function refreshCardImages(cardId) {
  * Renderiza a lista de imagens de um card
  */
 function renderImagesList(cardId, images, type) {
-    if (!images || images.length === 0) {
+    if (!images) {
+        images = [];
+    }
+    if (!Array.isArray(images)) {
+        images = typeof images === 'string' ? [images] : [];
+    }
+    if (images.length === 0) {
         return '<p style="color: #999; font-size: 14px;">Nenhuma imagem</p>';
     }
 
@@ -1137,6 +1208,15 @@ async function saveCard(cardId) {
         // Card existente: adiciona/atualiza no pendingEdits
         appState.pendingEdits.set(cardId, { pergunta, resposta });
         console.log(`📝 Card ${cardId} adicionado/atualizado em pendingEdits`);
+
+        // Atualiza também no currentDeck para evitar reverter ao re-renderizar
+        const deckCard = appState.currentDeck?.flashcards.find(c => c.id === cardId);
+        if (deckCard) {
+            deckCard.pergunta = pergunta;
+            deckCard.resposta = resposta;
+            deckCard.perguntaHtml = pergunta;
+            deckCard.respostaHtml = resposta;
+        }
     }
 
     // Atualiza visualização
@@ -2201,6 +2281,24 @@ function showUpdates() {
     `;
 
     loadUpdatesOverview();
+}
+
+function normalizeCardImages(card) {
+    if (!card || typeof card !== 'object') return card;
+
+    const toArray = value => {
+        if (!value) return [];
+        if (Array.isArray(value)) return value;
+        if (typeof value === 'string') return [value];
+        return [];
+    };
+
+    card.imagensLocaisPergunta = toArray(card.imagensLocaisPergunta);
+    card.imagensLocaisResposta = toArray(card.imagensLocaisResposta);
+    card.imagensPathPergunta = toArray(card.imagensPathPergunta);
+    card.imagensPathResposta = toArray(card.imagensPathResposta);
+
+    return card;
 }
 
 async function loadUpdatesOverview() {

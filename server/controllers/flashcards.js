@@ -27,15 +27,105 @@ const DEFAULT_UPDATES = {
     directives: []
 };
 
+function normalizeImageList(value) {
+    if (value === null || value === undefined) return [];
+
+    if (Array.isArray(value)) {
+        return value
+            .map(item => (typeof item === 'string' ? item.trim() : ''))
+            .filter(item => item.length > 0);
+    }
+
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) return [];
+
+        // Aceita payload legado salvo como string JSON (ex.: '["a.png","b.jpg"]')
+        if ((trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+            try {
+                return normalizeImageList(JSON.parse(trimmed));
+            } catch (error) {
+                return [trimmed];
+            }
+        }
+
+        return [trimmed];
+    }
+
+    if (typeof value === 'object') {
+        // Aceita objetos array-like (ex.: { "0": "a.png", "1": "b.jpg" })
+        const numericKeys = Object.keys(value).filter(key => /^\d+$/.test(key));
+        if (numericKeys.length > 0) {
+            return numericKeys
+                .sort((a, b) => Number(a) - Number(b))
+                .map(key => value[key])
+                .flatMap(item => normalizeImageList(item));
+        }
+
+        if (typeof value[Symbol.iterator] === 'function') {
+            return Array.from(value).flatMap(item => normalizeImageList(item));
+        }
+    }
+
+    return [];
+}
+
+function normalizeCardImageFields(card) {
+    if (!card || typeof card !== 'object') return card;
+    card.imagensLocaisPergunta = normalizeImageList(card.imagensLocaisPergunta);
+    card.imagensLocaisResposta = normalizeImageList(card.imagensLocaisResposta);
+    card.imagensPathPergunta = normalizeImageList(card.imagensPathPergunta);
+    card.imagensPathResposta = normalizeImageList(card.imagensPathResposta);
+    return card;
+}
+
+function normalizeDeckImageFields(deck) {
+    if (!deck || !Array.isArray(deck.flashcards)) return deck;
+    deck.flashcards.forEach(card => normalizeCardImageFields(card));
+    return deck;
+}
+
+function normalizeSummaryImageFields(summary) {
+    if (!summary || !Array.isArray(summary.disciplinas)) return summary;
+    summary.disciplinas.forEach(disciplina => {
+        if (!Array.isArray(disciplina.assuntos)) return;
+        disciplina.assuntos.forEach(assunto => {
+            if (!Array.isArray(assunto.decks)) return;
+            assunto.decks.forEach(deck => normalizeDeckImageFields(deck));
+        });
+    });
+    return summary;
+}
+
 // Helper: Carrega summary.json
 async function loadSummary() {
     const data = await fs.readFile(SUMMARY_PATH, 'utf-8');
-    return JSON.parse(data);
+    const withoutBom = data.replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(withoutBom);
+    return normalizeSummaryImageFields(parsed);
 }
 
 // Helper: Salva summary.json
 async function saveSummary(summary) {
-    await fs.writeFile(SUMMARY_PATH, JSON.stringify(summary, null, 2), 'utf-8');
+    const tempPath = `${SUMMARY_PATH}.tmp`;
+    const payload = JSON.stringify(summary, null, 2);
+
+    await fs.writeFile(tempPath, payload, 'utf-8');
+
+    try {
+        await fs.rename(tempPath, SUMMARY_PATH);
+    } catch (error) {
+        // Fallback para ambientes onde rename sobre arquivo existente pode falhar.
+        if (error.code === 'EEXIST' || error.code === 'EPERM') {
+            await fs.unlink(SUMMARY_PATH).catch(() => {});
+            await fs.rename(tempPath, SUMMARY_PATH);
+        } else {
+            throw error;
+        }
+    } finally {
+        // Limpa arquivo temporario residual em caso de falha intermediaria.
+        await fs.unlink(tempPath).catch(() => {});
+    }
 }
 
 function normalizeDirectives(directives) {
@@ -106,19 +196,21 @@ function mapImagePaths(assunto, deck, flashcards) {
     }
 
     return flashcards.map(card => {
-        const cardCopy = { ...card };
+        const cardCopy = normalizeCardImageFields({ ...card });
 
         // Mapeia imagens da pergunta
-        if (card.imagensLocaisPergunta && card.imagensLocaisPergunta.length > 0) {
-            cardCopy.imagensPathPergunta = card.imagensLocaisPergunta.map(imgLocal => {
+        const imagensPergunta = normalizeImageList(cardCopy.imagensLocaisPergunta);
+        if (imagensPergunta.length > 0) {
+            cardCopy.imagensPathPergunta = imagensPergunta.map(imgLocal => {
                 const pathComponents = ['images', 'Medicina', especialidadeDir, deck.nome, imgLocal];
                 return pathComponents.map(encodeURIComponent).join('/');
             });
         }
 
         // Mapeia imagens da resposta
-        if (card.imagensLocaisResposta && card.imagensLocaisResposta.length > 0) {
-            cardCopy.imagensPathResposta = card.imagensLocaisResposta.map(imgLocal => {
+        const imagensResposta = normalizeImageList(cardCopy.imagensLocaisResposta);
+        if (imagensResposta.length > 0) {
+            cardCopy.imagensPathResposta = imagensResposta.map(imgLocal => {
                 const pathComponents = ['images', 'Medicina', especialidadeDir, deck.nome, imgLocal];
                 return pathComponents.map(encodeURIComponent).join('/');
             });
@@ -591,6 +683,8 @@ exports.getFlashcard = async (req, res) => {
             });
         }
 
+        normalizeCardImageFields(result.card);
+
         // Mapeia os caminhos das imagens para URLs
         const cardsWithPaths = mapImagePaths(result.assunto, result.deck, [result.card]);
         const cardWithPaths = cardsWithPaths[0];
@@ -634,6 +728,8 @@ exports.updateFlashcard = async (req, res) => {
                 error: 'Flashcard não encontrado'
             });
         }
+
+        normalizeCardImageFields(result.card);
 
         // Validação: não permite editar cards deletados
         if (result.card.deleted) {
@@ -904,6 +1000,8 @@ exports.uploadImage = async (req, res) => {
             });
         }
 
+        normalizeCardImageFields(result.card);
+
         // Gera nome único para a imagem
         const ext = path.extname(file.originalname);
         const timestamp = Date.now();
@@ -933,14 +1031,8 @@ exports.uploadImage = async (req, res) => {
 
         // Atualiza o card
         if (type === 'pergunta') {
-            if (!result.card.imagensLocaisPergunta) {
-                result.card.imagensLocaisPergunta = [];
-            }
             result.card.imagensLocaisPergunta.push(imageName);
         } else {
-            if (!result.card.imagensLocaisResposta) {
-                result.card.imagensLocaisResposta = [];
-            }
             result.card.imagensLocaisResposta.push(imageName);
         }
 
@@ -996,12 +1088,15 @@ exports.deleteImage = async (req, res) => {
             });
         }
 
+        normalizeCardImageFields(result.card);
+
         // Pega lista de imagens
         const imagesField = type === 'pergunta'
             ? 'imagensLocaisPergunta'
             : 'imagensLocaisResposta';
 
-        const images = result.card[imagesField] || [];
+        const images = normalizeImageList(result.card[imagesField]);
+        result.card[imagesField] = images;
 
         if (imageIndex >= images.length) {
             return res.status(400).json({
@@ -1310,7 +1405,7 @@ exports.getStats = async (req, res) => {
                     }
 
                     for (const card of deck.flashcards) {
-                        const cardImages = (card.imagensLocaisPergunta?.length || 0) + (card.imagensLocaisResposta?.length || 0);
+                        const cardImages = normalizeImageList(card.imagensLocaisPergunta).length + normalizeImageList(card.imagensLocaisResposta).length;
                         totalImages += cardImages;
                         specialtyImages += cardImages;
                     }
@@ -1386,6 +1481,8 @@ exports.exportDeckPDF = async (req, res) => {
                 error: 'Deck não encontrado'
             });
         }
+
+        normalizeDeckImageFields(deckData);
 
         // Gera HTML para o PDF
         const html = generatePDFHTML(disciplinaNome, assuntoNome, deckData);
@@ -1805,6 +1902,8 @@ exports.exportModifiedPDF = async (req, res) => {
             });
         }
 
+        normalizeDeckImageFields(deckData);
+
         // Gera HTML para o PDF com modificações destacadas
         const html = generateModifiedPDFHTML(disciplinaNome, assuntoNome, deckData, modifiedCardIds || [], newCardIds || [], deletedCardIds || []);
 
@@ -1963,17 +2062,19 @@ function generatePDFHTML(disciplina, especialidade, deck) {
         console.error('Erro ao ler diretório de imagens:', error);
     }
 
+    const deckFlashcards = Array.isArray(deck?.flashcards) ? deck.flashcards : [];
     let cardsHTML = '';
     // Filtra cards deletados - apenas cards ativos aparecem no PDF normal
-    const activeCards = deck.flashcards.filter(card => !card.deleted);
+    const activeCards = deckFlashcards.filter(card => !card.deleted);
     activeCards.forEach((card, index) => {
-        const perguntaEscapada = (card.pergunta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-        const respostaEscapada = (card.resposta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        const normalizedCard = normalizeCardImageFields(card);
+        const perguntaEscapada = (normalizedCard.pergunta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        const respostaEscapada = (normalizedCard.resposta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 
         // Processa imagens da pergunta
         let imagensPerguntaHTML = '';
-        if (especialidadeDir && card.imagensLocaisPergunta && card.imagensLocaisPergunta.length > 0) {
-            card.imagensLocaisPergunta.forEach(imgLocal => {
+        if (especialidadeDir && normalizedCard.imagensLocaisPergunta.length > 0) {
+            normalizedCard.imagensLocaisPergunta.forEach(imgLocal => {
                 try {
                     const imgPath = path.join(IMAGES_BASE, especialidadeDir, deck.nome, imgLocal);
                     if (fsSync.existsSync(imgPath)) {
@@ -1991,8 +2092,8 @@ function generatePDFHTML(disciplina, especialidade, deck) {
 
         // Processa imagens da resposta
         let imagensRespostaHTML = '';
-        if (especialidadeDir && card.imagensLocaisResposta && card.imagensLocaisResposta.length > 0) {
-            card.imagensLocaisResposta.forEach(imgLocal => {
+        if (especialidadeDir && normalizedCard.imagensLocaisResposta.length > 0) {
+            normalizedCard.imagensLocaisResposta.forEach(imgLocal => {
                 try {
                     const imgPath = path.join(IMAGES_BASE, especialidadeDir, deck.nome, imgLocal);
                     if (fsSync.existsSync(imgPath)) {
@@ -2071,7 +2172,7 @@ function generatePDFHTML(disciplina, especialidade, deck) {
         <body>
             <div class="header">
                 <h1>${especialidadeEsc} - ${deckNomeEsc}</h1>
-                <p>${deck.flashcards.length} flashcard${deck.flashcards.length !== 1 ? 's' : ''} | Versão: ${version}</p>
+                <p>${deckFlashcards.length} flashcard${deckFlashcards.length !== 1 ? 's' : ''} | Versão: ${version}</p>
             </div>
             ${cardsHTML}
             <div class="footer">
@@ -2194,23 +2295,24 @@ function generateModifiedPDFHTML(disciplina, especialidade, deck, modifiedCardId
         console.error('Erro ao ler diretório de imagens:', error);
     }
 
-    const modifiedSet = new Set(modifiedCardIds || []);
-    const newSet = new Set(newCardIds || []);
-    const deletedSet = new Set(deletedCardIds || []);
+    const deckFlashcards = Array.isArray(deck?.flashcards) ? deck.flashcards : [];
+    const modifiedSet = new Set(Array.isArray(modifiedCardIds) ? modifiedCardIds : []);
+    const newSet = new Set(Array.isArray(newCardIds) ? newCardIds : []);
+    const deletedSet = new Set(Array.isArray(deletedCardIds) ? deletedCardIds : []);
 
     // Separa cards por categoria baseado APENAS nos IDs recebidos
     // Isso garante que os cards aparecem nas categorias corretas mesmo se as flags não estiverem perfeitas
-    const newCards = deck.flashcards.filter(c => newSet.has(c.id));
-    const modifiedCards = deck.flashcards.filter(c => modifiedSet.has(c.id) && !newSet.has(c.id) && !deletedSet.has(c.id));
-    const deletedCards = deck.flashcards.filter(c => deletedSet.has(c.id));
-    const activeCards = deck.flashcards.filter(c => !c.deleted);
+    const newCards = deckFlashcards.filter(c => newSet.has(c.id));
+    const modifiedCards = deckFlashcards.filter(c => modifiedSet.has(c.id) && !newSet.has(c.id) && !deletedSet.has(c.id));
+    const deletedCards = deckFlashcards.filter(c => deletedSet.has(c.id));
+    const activeCards = deckFlashcards.filter(c => !c.deleted);
 
     console.log(`📊 PDF Stats: ${newCards.length} novos, ${modifiedCards.length} modificados, ${deletedCards.length} deletados`);
 
     // Cria mapeamento de ID para nova ordem (pulando deletados)
     const cardOrderMap = new Map();
     let orderCounter = 1;
-    deck.flashcards.forEach(card => {
+    deckFlashcards.forEach(card => {
         if (!deletedSet.has(card.id)) {
             cardOrderMap.set(card.id, orderCounter);
             orderCounter++;
@@ -2288,13 +2390,14 @@ ${deletedCardsList}
 
     // Função helper para renderizar um card
     const renderCard = (card, category, displayOrder) => {
-        const perguntaEscapada = (card.pergunta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-        const respostaEscapada = (card.resposta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        const normalizedCard = normalizeCardImageFields(card);
+        const perguntaEscapada = (normalizedCard.pergunta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        const respostaEscapada = (normalizedCard.resposta || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 
         // Processa imagens da pergunta
         let imagensPerguntaHTML = '';
-        if (especialidadeDir && card.imagensLocaisPergunta && card.imagensLocaisPergunta.length > 0) {
-            card.imagensLocaisPergunta.forEach(imgLocal => {
+        if (especialidadeDir && normalizedCard.imagensLocaisPergunta.length > 0) {
+            normalizedCard.imagensLocaisPergunta.forEach(imgLocal => {
                 try {
                     const imgPath = path.join(IMAGES_BASE, especialidadeDir, deck.nome, imgLocal);
                     if (fsSync.existsSync(imgPath)) {
@@ -2312,8 +2415,8 @@ ${deletedCardsList}
 
         // Processa imagens da resposta
         let imagensRespostaHTML = '';
-        if (especialidadeDir && card.imagensLocaisResposta && card.imagensLocaisResposta.length > 0) {
-            card.imagensLocaisResposta.forEach(imgLocal => {
+        if (especialidadeDir && normalizedCard.imagensLocaisResposta.length > 0) {
+            normalizedCard.imagensLocaisResposta.forEach(imgLocal => {
                 try {
                     const imgPath = path.join(IMAGES_BASE, especialidadeDir, deck.nome, imgLocal);
                     if (fsSync.existsSync(imgPath)) {
@@ -2381,7 +2484,7 @@ ${deletedCardsList}
     // Cards deletados mantêm ordem original, cards ativos são renumerados sequencialmente
     let currentOrder = 1; // Contador para a ordem efetiva (pulando deletados)
 
-    deck.flashcards.forEach(card => {
+    deckFlashcards.forEach(card => {
         let category = 'normal'; // padrão para cards não modificados
         let displayOrder;
 
